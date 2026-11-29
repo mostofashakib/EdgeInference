@@ -19,9 +19,10 @@ import {
 } from "../domain/errors/index.js";
 
 export interface InferenceServiceOptions {
-  allowedModels: string[];
-  maxImageCount?: number;
-  maxPromptChars?: number;
+  allowedModels?: string[] | undefined;
+  defaultModel?: string | undefined;
+  maxImageCount?: number | undefined;
+  maxPromptChars?: number | undefined;
 }
 
 export class InferenceService {
@@ -125,23 +126,37 @@ export class InferenceService {
     return { processedMessages, imageCount };
   }
 
+  private resolveModel(requestedModel?: string): string {
+    const trimmed = requestedModel?.trim();
+    if (trimmed && trimmed.length > 0) {
+      return trimmed;
+    }
+
+    return this.options.defaultModel ?? "ornith-1.5:35b";
+  }
+
   private async admit(
     request: InferenceRequest,
     keyId: string,
     role: ClientRole,
     signal?: AbortSignal
   ): Promise<{
-    sanitizedRequest: InferenceRequest;
+    sanitizedRequest: InferenceRequest & { model: string };
     lease: InferenceLease;
     imageCount: number;
   }> {
-    if (!this.options.allowedModels.includes(request.model)) {
-      throw new ModelNotAllowedError(request.model);
+    const resolvedModel = this.resolveModel(request.model);
+
+    if (this.options.allowedModels && this.options.allowedModels.length > 0) {
+      if (!this.options.allowedModels.includes(resolvedModel)) {
+        throw new ModelNotAllowedError(resolvedModel);
+      }
     }
 
     const { processedMessages, imageCount } = await this.processAndValidateMessages(request.messages);
-    const sanitizedRequest: InferenceRequest = {
+    const sanitizedRequest: InferenceRequest & { model: string } = {
       ...request,
+      model: resolvedModel,
       messages: processedMessages
     };
 
@@ -198,7 +213,7 @@ export class InferenceService {
       this.metricsRecorder.recordRequest({
         requestId,
         keyId,
-        model: request.model,
+        model: sanitizedRequest.model,
         statusCode: 200,
         durationMs,
         inputTokens: response.usage?.prompt_tokens,
@@ -207,12 +222,15 @@ export class InferenceService {
         stream: false
       });
 
-      return response;
+      return {
+        ...response,
+        model: sanitizedRequest.model
+      };
     } catch (err) {
       this.recordFailure({
         requestId,
         keyId,
-        model: request.model,
+        model: sanitizedRequest.model,
         durationMs: performance.now() - startTime,
         imageCount,
         stream: false,
@@ -241,13 +259,16 @@ export class InferenceService {
         if (ttftMs === undefined) {
           ttftMs = performance.now() - startTime;
         }
-        yield chunk;
+        yield {
+          ...chunk,
+          model: sanitizedRequest.model
+        };
       }
 
       this.metricsRecorder.recordRequest({
         requestId,
         keyId,
-        model: request.model,
+        model: sanitizedRequest.model,
         statusCode: 200,
         durationMs: performance.now() - startTime,
         ttftMs,
@@ -258,7 +279,7 @@ export class InferenceService {
       this.recordFailure({
         requestId,
         keyId,
-        model: request.model,
+        model: sanitizedRequest.model,
         durationMs: performance.now() - startTime,
         ttftMs,
         imageCount,

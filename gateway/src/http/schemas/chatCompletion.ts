@@ -26,7 +26,7 @@ export const ChatMessageSchema = z.object({
 }).strict();
 
 export const ChatCompletionRequestSchema = z.object({
-  model: z.string().min(1),
+  model: z.string().min(1).optional(),
   messages: z.array(ChatMessageSchema).min(1).max(50),
   stream: z.boolean().optional().default(false),
   temperature: z.number().min(0).max(2).optional(),

@@ -66,7 +66,11 @@ export function createApp(deps: AppDependencies): FastifyInstance {
     deps.admissionController,
     deps.imageProcessor,
     deps.metricsRecorder,
-    { allowedModels: deps.config.allowedModels, maxPromptChars: deps.config.maxPromptChars }
+    {
+      allowedModels: deps.config.hasExplicitAllowedModels ? deps.config.allowedModels : undefined,
+      defaultModel: deps.config.defaultModel,
+      maxPromptChars: deps.config.maxPromptChars
+    }
   );
 
   const controller = new ChatCompletionController(inferenceService);
@@ -143,10 +147,45 @@ export function createApp(deps: AppDependencies): FastifyInstance {
 
   // Health endpoint
   app.get("/health", async (_request, reply) => {
+    let models = deps.config.allowedModels;
+    try {
+      const res = await fetch(`${deps.config.ollamaBaseUrl}/api/tags`, {
+        signal: AbortSignal.timeout(2000)
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { models?: Array<{ name: string }> };
+        if (Array.isArray(data?.models) && data.models.length > 0) {
+          models = data.models.map((m) => m.name);
+        }
+      }
+    } catch {
+      // Graceful fallback to configured models when Ollama is offline or in mock test harness
+    }
+
     return reply.status(200).send({
       status: "healthy",
       timestamp: deps.clock.now().toISOString(),
-      models: deps.config.allowedModels
+      models
+    });
+  });
+
+  // OpenAI-Compatible Models Endpoint
+  app.get("/v1/models", async (_request, reply) => {
+    try {
+      const res = await fetch(`${deps.config.ollamaBaseUrl}/v1/models`, {
+        signal: AbortSignal.timeout(3000)
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return reply.status(200).send(data);
+      }
+    } catch {
+      // Graceful fallback
+    }
+
+    return reply.status(200).send({
+      object: "list",
+      data: deps.config.allowedModels.map((id) => ({ id, object: "model" }))
     });
   });
 

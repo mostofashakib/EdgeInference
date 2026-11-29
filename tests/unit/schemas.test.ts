@@ -23,6 +23,27 @@ describe("Chat Completion Input and Output Schemas", () => {
     expect(result.success).toBe(true);
   });
 
+  it("validates a request when model field is omitted (optional model field)", () => {
+    const input = {
+      messages: [{ role: "user", content: "Hello, auto-route this query!" }],
+      temperature: 0.7,
+      max_tokens: 128
+    };
+
+    const result = ChatCompletionRequestSchema.safeParse(input);
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects an empty string for model if model is explicitly provided", () => {
+    const input = {
+      model: "",
+      messages: [{ role: "user", content: "Hello" }]
+    };
+
+    const result = ChatCompletionRequestSchema.safeParse(input);
+    expect(result.success).toBe(false);
+  });
+
   it("validates a compliant multimodal chat completion request with Base64 image", () => {
     const input = {
       model: "qwen3.8:27b",
