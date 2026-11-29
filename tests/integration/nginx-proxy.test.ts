@@ -89,8 +89,25 @@ describe("M5 Nginx Reverse Proxy & Network Limits", () => {
   it("proxies unauthenticated health check through Nginx", async () => {
     const res = await fetch(`${nginxUrl}/health`, { method: "GET" });
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { status: string };
+    expect(res.headers.get("x-edgeinference-origin")).toBe("host");
+    const body = (await res.json()) as { status: string; origin: string; is_host: boolean };
     expect(body.status).toBe("healthy");
+    expect(body.origin).toBe("host");
+    expect(body.is_host).toBe(true);
+  });
+
+  it("classifies requests arriving with CF-Connecting-IP through Nginx as remote origin", async () => {
+    const res = await fetch(`${nginxUrl}/health`, {
+      method: "GET",
+      headers: {
+        "CF-Connecting-IP": "198.51.100.22"
+      }
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-edgeinference-origin")).toBe("remote");
+    const body = (await res.json()) as { status: string; origin: string; is_host: boolean };
+    expect(body.origin).toBe("remote");
+    expect(body.is_host).toBe(false);
   });
 
   it("serves friendly service discovery response on GET / for browsers", async () => {

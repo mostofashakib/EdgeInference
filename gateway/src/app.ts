@@ -14,6 +14,13 @@ import { QuotaService } from "./application/QuotaService.js";
 import { InferenceService } from "./application/InferenceService.js";
 import { ChatCompletionController } from "./http/controllers/ChatCompletionController.js";
 import { DomainError, UnauthorizedError, PayloadTooLargeError } from "./domain/errors/index.js";
+import { detectRequestOrigin, type OriginDetectionResult } from "./application/OriginDetector.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    originInfo?: OriginDetectionResult;
+  }
+}
 
 export interface AppDependencies {
   config: AppConfig;
@@ -103,7 +110,19 @@ export function createApp(deps: AppDependencies): FastifyInstance {
   });
 
   // Mandatory Early Authentication Hook (onRequest lifecycle)
-  app.addHook("onRequest", async (request, _reply) => {
+  app.addHook("onRequest", async (request, reply) => {
+    // Detect incoming request origin (host machine vs remote internet)
+    const originInfo = detectRequestOrigin(
+      request.headers,
+      request.socket.remoteAddress || request.ip
+    );
+    request.originInfo = originInfo;
+
+    // Decorate fast-path and network origin headers on all responses
+    reply.header("X-EdgeInference-Origin", originInfo.origin);
+    reply.header("X-EdgeInference-Hops", originInfo.hops);
+    reply.header("X-EdgeInference-Direct", originInfo.isHost ? "true" : "false");
+
     // Root and Health check endpoints are exempt from authentication
     const pathname = request.url.split("?")[0];
     if (pathname === "/" || pathname === "/health" || pathname === "/live") {
@@ -112,9 +131,12 @@ export function createApp(deps: AppDependencies): FastifyInstance {
 
     // Step 1: Cloudflare Access Edge Validation (if configured)
     if (deps.accessValidator) {
-      const accessResult = deps.accessValidator.validate(request.headers);
-      if (!accessResult.valid) {
-        throw new UnauthorizedError(accessResult.reason || "Cloudflare Access authentication failed");
+      const bypassCfAccess = originInfo.isHost && deps.config.cfAccessBypassLocalHost;
+      if (!bypassCfAccess) {
+        const accessResult = deps.accessValidator.validate(request.headers);
+        if (!accessResult.valid) {
+          throw new UnauthorizedError(accessResult.reason || "Cloudflare Access authentication failed");
+        }
       }
     }
 
@@ -136,17 +158,20 @@ export function createApp(deps: AppDependencies): FastifyInstance {
   });
 
   // Root service status endpoint
-  app.get("/", async (_request, reply) => {
+  app.get("/", async (request, reply) => {
     return reply.status(200).send({
       service: "EdgeInference",
       status: "online",
+      origin: request.originInfo?.origin ?? "host",
+      hops: request.originInfo?.hops ?? "direct_loopback",
+      is_host: request.originInfo?.isHost ?? true,
       timestamp: deps.clock.now().toISOString(),
       models: deps.config.allowedModels
     });
   });
 
   // Health endpoint
-  app.get("/health", async (_request, reply) => {
+  app.get("/health", async (request, reply) => {
     let models = deps.config.allowedModels;
     try {
       const res = await fetch(`${deps.config.ollamaBaseUrl}/api/tags`, {
@@ -164,6 +189,9 @@ export function createApp(deps: AppDependencies): FastifyInstance {
 
     return reply.status(200).send({
       status: "healthy",
+      origin: request.originInfo?.origin ?? "host",
+      hops: request.originInfo?.hops ?? "direct_loopback",
+      is_host: request.originInfo?.isHost ?? true,
       timestamp: deps.clock.now().toISOString(),
       models
     });

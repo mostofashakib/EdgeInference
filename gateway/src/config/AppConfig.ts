@@ -22,6 +22,10 @@ export const AppConfigSchema = z.object({
   ).default(false),
   cfAccessClientId: z.string().optional(),
   cfAccessClientSecret: z.string().optional(),
+  cfAccessBypassLocalHost: z.preprocess(
+    (val) => val === true || val === "true" || val === "1",
+    z.boolean()
+  ).default(false),
 
   ollamaBaseUrl: z.string().url().default("http://127.0.0.1:11434"),
   defaultModel: z.string().trim().min(1).default("ornith-1.5:35b"),
@@ -69,6 +73,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     cfAccessEnabled: env.CF_ACCESS_ENABLED,
     cfAccessClientId: env.CF_ACCESS_CLIENT_ID,
     cfAccessClientSecret: env.CF_ACCESS_CLIENT_SECRET,
+    cfAccessBypassLocalHost: env.CF_ACCESS_BYPASS_LOCAL_HOST,
     ollamaBaseUrl: env.OLLAMA_BASE_URL,
     defaultModel: env.LLM_MODEL ?? "ornith-1.5:35b",
     allowedModels: env.ALLOWED_MODELS !== undefined ? env.ALLOWED_MODELS.split(",").map((s) => s.trim()) : env.LLM_MODEL ? [env.LLM_MODEL] : undefined,
