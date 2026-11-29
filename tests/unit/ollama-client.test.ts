@@ -95,6 +95,46 @@ describe("OllamaInferenceClient", () => {
     });
   });
 
+  it("applies asymmetric keep-alive and context sizing options for sidecar vs heavy models", async () => {
+    const client = new OllamaInferenceClient({
+      baseUrl: `http://127.0.0.1:${serverPort}`,
+      sidecarModels: ["bonsai-2:4b"],
+      sidecarKeepAlive: "-1",
+      heavyKeepAlive: "5m",
+      defaultNumCtx: 4096
+    });
+
+    // Sidecar model: should use keep_alive: "-1" and num_ctx: 4096
+    await client.generate({
+      model: "bonsai-2:4b",
+      messages: [{ role: "user", content: "vidQ test" }]
+    });
+
+    expect(lastRequestBody).toMatchObject({
+      model: "bonsai-2:4b",
+      keep_alive: "-1",
+      options: {
+        num_ctx: 4096,
+        use_mmap: true
+      }
+    });
+
+    // Heavy model: should use keep_alive: "5m"
+    await client.generate({
+      model: "ornith-1.5:35b",
+      messages: [{ role: "user", content: "Genie test" }]
+    });
+
+    expect(lastRequestBody).toMatchObject({
+      model: "ornith-1.5:35b",
+      keep_alive: "5m",
+      options: {
+        num_ctx: 4096,
+        use_mmap: true
+      }
+    });
+  });
+
   it("handles non-streaming response correctly", async () => {
     const client = new OllamaInferenceClient(`http://127.0.0.1:${serverPort}`);
 

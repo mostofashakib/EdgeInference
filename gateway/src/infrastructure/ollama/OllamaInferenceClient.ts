@@ -6,16 +6,74 @@ import type {
 } from "../../domain/models/types.js";
 import { UpstreamServiceError } from "../../domain/errors/index.js";
 
+export interface OllamaInferenceClientOptions {
+  readonly baseUrl?: string | undefined;
+  readonly sidecarModels?: string[] | undefined;
+  readonly sidecarKeepAlive?: string | undefined;
+  readonly heavyKeepAlive?: string | undefined;
+  readonly defaultNumCtx?: number | undefined;
+}
+
 export class OllamaInferenceClient implements InferenceClient {
-  constructor(private readonly baseUrl: string = "http://127.0.0.1:11434") {}
+  private readonly baseUrl: string;
+  private readonly sidecarModels: Set<string>;
+  private readonly sidecarKeepAlive: string;
+  private readonly heavyKeepAlive: string;
+  private readonly defaultNumCtx: number;
+
+  constructor(options: string | OllamaInferenceClientOptions = "http://127.0.0.1:11434") {
+    if (typeof options === "string") {
+      this.baseUrl = options;
+      this.sidecarModels = new Set(["bonsai-2:4b"]);
+      this.sidecarKeepAlive = "-1";
+      this.heavyKeepAlive = "5m";
+      this.defaultNumCtx = 4096;
+    } else {
+      this.baseUrl = options.baseUrl || "http://127.0.0.1:11434";
+      this.sidecarModels = new Set(options.sidecarModels || ["bonsai-2:4b"]);
+      this.sidecarKeepAlive = options.sidecarKeepAlive ?? "-1";
+      this.heavyKeepAlive = options.heavyKeepAlive ?? "5m";
+      this.defaultNumCtx = options.defaultNumCtx ?? 4096;
+    }
+  }
+
+  private resolveKeepAlive(model?: string): string {
+    if (!model) return this.heavyKeepAlive;
+    const clean = model.trim().toLowerCase();
+    if (this.sidecarModels.has(clean) || clean.includes("bonsai")) {
+      return this.sidecarKeepAlive;
+    }
+    return this.heavyKeepAlive;
+  }
+
+  private resolveNumCtx(model?: string): number {
+    if (!model) return this.defaultNumCtx;
+    const clean = model.trim().toLowerCase();
+    if (this.sidecarModels.has(clean) || clean.includes("bonsai")) {
+      return Math.min(this.defaultNumCtx, 4096);
+    }
+    return this.defaultNumCtx;
+  }
 
   private mapRequestPayload(request: InferenceRequest, stream: boolean) {
+    const keepAlive = this.resolveKeepAlive(request.model);
+    const numCtx = this.resolveNumCtx(request.model);
+
     return {
       model: request.model,
       messages: request.messages,
       stream,
       temperature: request.temperature,
-      max_tokens: request.maxTokens
+      max_tokens: request.maxTokens,
+      // Strategy A: Asymmetric Keep-Alive (persist sidecar, idle timeout heavy driver)
+      keep_alive: keepAlive,
+      // Strategy B & C: Kernel mmap zero-copy & bounded KV cache context sizing
+      options: {
+        num_ctx: numCtx,
+        use_mmap: true,
+        ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+        ...(request.maxTokens !== undefined ? { num_predict: request.maxTokens } : {})
+      }
     };
   }
 

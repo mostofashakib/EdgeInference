@@ -73,7 +73,12 @@ export function createDependencies(
     maxMegapixels: config.maxImageMegapixels,
     allowedFormats: ["jpeg", "png", "webp"]
   });
-  const inferenceClient = overrides.inferenceClient ?? new OllamaInferenceClient(config.ollamaBaseUrl);
+  const inferenceClient = overrides.inferenceClient ?? new OllamaInferenceClient({
+    baseUrl: config.ollamaBaseUrl,
+    sidecarKeepAlive: config.ollamaKeepAliveSidecar,
+    heavyKeepAlive: config.ollamaKeepAliveHeavy,
+    defaultNumCtx: config.ollamaDefaultNumCtx
+  });
   const quotaRepository = overrides.quotaRepository ?? new SqliteQuotaRepository(config.databasePath);
   const admissionController = overrides.admissionController ?? new SemaphoreAdmissionController({
     maxActive: config.maxActiveInference,

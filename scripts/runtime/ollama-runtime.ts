@@ -29,7 +29,12 @@ export async function getOllamaService(
     }
     return {
       name: "ollama", command: resolveExecutable("ollama", host, env), args: ["serve"],
-      env: { ...env, OLLAMA_HOST: url.host },
+      env: {
+        ...env,
+        OLLAMA_HOST: url.host,
+        OLLAMA_MAX_LOADED_MODELS: env.OLLAMA_MAX_LOADED_MODELS || "2",
+        OLLAMA_NUM_PARALLEL: env.OLLAMA_NUM_PARALLEL || "2"
+      },
       ready: async (signal) => {
         const deadline = Date.now() + 30_000;
         while (!signal.aborted && Date.now() < deadline) {
