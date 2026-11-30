@@ -32,6 +32,43 @@ function isLoopbackIp(ip?: string): boolean {
   return LOOPBACK_IPS.has(clean) || clean.startsWith("127.");
 }
 
+function extractFirstForwardedIp(xForwardedFor?: string): string | undefined {
+  if (!xForwardedFor) return undefined;
+  const first = xForwardedFor.split(",")[0]?.trim();
+  return first || undefined;
+}
+
+function buildOriginResult(
+  origin: RequestOrigin,
+  clientIp: string,
+  hops: OriginDetectionResult["hops"],
+  reason: string
+): OriginDetectionResult {
+  return {
+    origin,
+    isHost: origin === "host",
+    isRemote: origin === "remote",
+    clientIp,
+    hops,
+    reason
+  };
+}
+
+/**
+ * Pure Core: Formats origin metadata for JSON discovery endpoints (/ and /health).
+ */
+export function formatOriginMetadata(originInfo?: OriginDetectionResult): {
+  origin: RequestOrigin;
+  hops: OriginDetectionResult["hops"];
+  is_host: boolean;
+} {
+  return {
+    origin: originInfo?.origin ?? "host",
+    hops: originInfo?.hops ?? "direct_loopback",
+    is_host: originInfo?.isHost ?? true
+  };
+}
+
 /**
  * Pure Core: Evaluates network headers and socket addresses deterministically (0ms latency, zero I/O).
  */
@@ -50,91 +87,74 @@ export function detectRequestOrigin(
   const cfVisitor = getHeader("cf-visitor");
   const xOriginType = getHeader("x-origin-type")?.toLowerCase();
   const xRealIp = getHeader("x-real-ip");
-  const xForwardedFor = getHeader("x-forwarded-for");
+  const firstForwardedIp = extractFirstForwardedIp(getHeader("x-forwarded-for"));
 
   // Indicator 1: Cloudflare Tunnel Edge Markers
   // If Cloudflare edge headers are present, the request arrived from the internet through Cloudflare Tunnel.
   if (cfConnectingIp || cfRay || cfVisitor) {
-    const clientIp = cfConnectingIp || (xForwardedFor ? xForwardedFor.split(",")[0]?.trim() : "") || "remote-cf";
-    return {
-      origin: "remote",
-      isHost: false,
-      isRemote: true,
+    const clientIp = cfConnectingIp || firstForwardedIp || "remote-cf";
+    return buildOriginResult(
+      "remote",
       clientIp,
-      hops: "cloudflare_tunnel",
-      reason: "Request traversed Cloudflare edge network and arrived via Cloudflare Tunnel."
-    };
+      "cloudflare_tunnel",
+      "Request traversed Cloudflare edge network and arrived via Cloudflare Tunnel."
+    );
   }
 
   // Indicator 2: Explicit Nginx Geo-IP Origin Header (when running behind local Nginx proxy)
   if (xOriginType === "host") {
-    return {
-      origin: "host",
-      isHost: true,
-      isRemote: false,
-      clientIp: xRealIp || socketRemoteAddress || "127.0.0.1",
-      hops: "direct_loopback",
-      reason: "Verified local loopback origin via upstream Nginx geo-IP tagging."
-    };
+    return buildOriginResult(
+      "host",
+      xRealIp || socketRemoteAddress || "127.0.0.1",
+      "direct_loopback",
+      "Verified local loopback origin via upstream Nginx geo-IP tagging."
+    );
   }
 
   if (xOriginType === "remote") {
-    return {
-      origin: "remote",
-      isHost: false,
-      isRemote: true,
-      clientIp: xRealIp || (xForwardedFor ? xForwardedFor.split(",")[0]?.trim() : "") || "unknown-remote",
-      hops: "reverse_proxy",
-      reason: "Tagged as remote internet origin by upstream reverse proxy."
-    };
+    return buildOriginResult(
+      "remote",
+      xRealIp || firstForwardedIp || "unknown-remote",
+      "reverse_proxy",
+      "Tagged as remote internet origin by upstream reverse proxy."
+    );
   }
 
   // Indicator 3: Forwarded IP Chain inspection
-  if (xForwardedFor) {
-    const firstClientIp = xForwardedFor.split(",")[0]?.trim();
-    if (firstClientIp && !isLoopbackIp(firstClientIp)) {
-      return {
-        origin: "remote",
-        isHost: false,
-        isRemote: true,
-        clientIp: firstClientIp,
-        hops: "reverse_proxy",
-        reason: `X-Forwarded-For client IP ${firstClientIp} is non-loopback.`
-      };
-    }
+  if (firstForwardedIp && !isLoopbackIp(firstForwardedIp)) {
+    return buildOriginResult(
+      "remote",
+      firstForwardedIp,
+      "reverse_proxy",
+      `X-Forwarded-For client IP ${firstForwardedIp} is non-loopback.`
+    );
   }
 
   if (xRealIp && !isLoopbackIp(xRealIp)) {
-    return {
-      origin: "remote",
-      isHost: false,
-      isRemote: true,
-      clientIp: xRealIp,
-      hops: "reverse_proxy",
-      reason: `X-Real-IP ${xRealIp} is non-loopback.`
-    };
+    return buildOriginResult(
+      "remote",
+      xRealIp,
+      "reverse_proxy",
+      `X-Real-IP ${xRealIp} is non-loopback.`
+    );
   }
 
   // Indicator 4: Direct Socket Remote Address (Loopback vs Remote)
   const effectiveIp = xRealIp || socketRemoteAddress;
   if (isLoopbackIp(effectiveIp)) {
-    return {
-      origin: "host",
-      isHost: true,
-      isRemote: false,
-      clientIp: effectiveIp || "127.0.0.1",
-      hops: "direct_loopback",
-      reason: "Direct connection from local loopback address on the host machine."
-    };
+    return buildOriginResult(
+      "host",
+      effectiveIp || "127.0.0.1",
+      "direct_loopback",
+      "Direct connection from local loopback address on the host machine."
+    );
   }
 
   // Default: Non-loopback remote network connection
-  return {
-    origin: "remote",
-    isHost: false,
-    isRemote: true,
-    clientIp: effectiveIp || "unknown",
-    hops: "remote_network",
-    reason: `Direct connection from external IP ${effectiveIp || "unknown"}.`
-  };
+  return buildOriginResult(
+    "remote",
+    effectiveIp || "unknown",
+    "remote_network",
+    `Direct connection from external IP ${effectiveIp || "unknown"}.`
+  );
 }

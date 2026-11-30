@@ -24,37 +24,29 @@ export class OllamaInferenceClient implements InferenceClient {
   private readonly defaultNumCtx: number;
 
   constructor(options: string | OllamaInferenceClientOptions = "http://127.0.0.1:11434") {
-    if (typeof options === "string") {
-      this.baseUrl = options;
-      this.sidecarModels = new Set(["bonsai-2:4b"]);
-      this.sidecarKeepAlive = "-1";
-      this.heavyKeepAlive = "5m";
-      this.defaultNumCtx = 8192;
-    } else {
-      this.baseUrl = options.baseUrl || "http://127.0.0.1:11434";
-      this.sidecarModels = new Set(options.sidecarModels || ["bonsai-2:4b"]);
-      this.sidecarKeepAlive = options.sidecarKeepAlive ?? "-1";
-      this.heavyKeepAlive = options.heavyKeepAlive ?? "5m";
-      this.defaultNumCtx = options.defaultNumCtx ?? 8192;
-    }
+    const opts = typeof options === "string" ? { baseUrl: options } : options;
+    this.baseUrl = opts.baseUrl || "http://127.0.0.1:11434";
+    this.sidecarModels = new Set(opts.sidecarModels || ["bonsai-2:4b"]);
+    this.sidecarKeepAlive = opts.sidecarKeepAlive ?? "-1";
+    this.heavyKeepAlive = opts.heavyKeepAlive ?? "5m";
+    this.defaultNumCtx = opts.defaultNumCtx ?? 8192;
+  }
+
+  private isSidecarModel(model?: string): boolean {
+    if (!model) return false;
+    const clean = model.trim().toLowerCase();
+    return this.sidecarModels.has(clean) || clean.includes("bonsai");
   }
 
   private resolveKeepAlive(model?: string): string | number {
-    const clean = model?.trim().toLowerCase();
-    const isSidecar = clean !== undefined && (this.sidecarModels.has(clean) || clean.includes("bonsai"));
-    const keepAlive = isSidecar ? this.sidecarKeepAlive : this.heavyKeepAlive;
+    const keepAlive = this.isSidecarModel(model) ? this.sidecarKeepAlive : this.heavyKeepAlive;
     // Unitless strings are invalid Ollama durations. Numeric values represent seconds.
     return /^-?\d+$/.test(keepAlive) ? Number(keepAlive) : keepAlive;
   }
 
   private resolveNumCtx(model?: string, requested?: number): number {
     const numCtx = requested ?? this.defaultNumCtx;
-    if (!model) return numCtx;
-    const clean = model.trim().toLowerCase();
-    if (this.sidecarModels.has(clean) || clean.includes("bonsai")) {
-      return Math.min(numCtx, 4096);
-    }
-    return numCtx;
+    return this.isSidecarModel(model) ? Math.min(numCtx, 4096) : numCtx;
   }
 
   private mapRequestPayload(request: InferenceRequest, stream: boolean) {
