@@ -44,7 +44,7 @@ Thumbs.db
 *.pid
 
 # Ollama models and cache
-models/
+/models/
 .ollama/
 
 # Documentation (local only)

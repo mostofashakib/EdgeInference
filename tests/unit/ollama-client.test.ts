@@ -104,7 +104,7 @@ describe("OllamaInferenceClient", () => {
       defaultNumCtx: 4096
     });
 
-    // Sidecar model: should use keep_alive: "-1" and num_ctx: 4096
+    // Ollama accepts numeric seconds or duration strings, and rejects the string "-1".
     await client.generate({
       model: "bonsai-2:4b",
       messages: [{ role: "user", content: "vidQ test" }]
@@ -112,7 +112,7 @@ describe("OllamaInferenceClient", () => {
 
     expect(lastRequestBody).toMatchObject({
       model: "bonsai-2:4b",
-      keep_alive: "-1",
+      keep_alive: -1,
       options: {
         num_ctx: 4096,
         use_mmap: true
@@ -133,6 +133,29 @@ describe("OllamaInferenceClient", () => {
         use_mmap: true
       }
     });
+  });
+
+  it("sends numeric keep-alive seconds for streaming sidecar requests", async () => {
+    const client = new OllamaInferenceClient(`http://127.0.0.1:${serverPort}`);
+    for await (const event of client.stream({
+      model: "bonsai-2:4b",
+      messages: [{ role: "user", content: "Hello" }]
+    })) {
+      expect(event.choices).toBeDefined();
+    }
+    expect(lastRequestBody).toMatchObject({ keep_alive: -1 });
+  });
+
+  it("sends configured numeric seconds instead of invalid unitless duration strings", async () => {
+    const client = new OllamaInferenceClient({
+      baseUrl: `http://127.0.0.1:${serverPort}`,
+      heavyKeepAlive: "0"
+    });
+    await client.generate({
+      model: "ornith-1.5:35b",
+      messages: [{ role: "user", content: "Hello" }]
+    });
+    expect(lastRequestBody).toMatchObject({ keep_alive: 0 });
   });
 
   it("handles non-streaming response correctly", async () => {

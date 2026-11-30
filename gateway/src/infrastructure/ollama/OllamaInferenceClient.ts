@@ -37,13 +37,12 @@ export class OllamaInferenceClient implements InferenceClient {
     }
   }
 
-  private resolveKeepAlive(model?: string): string {
-    if (!model) return this.heavyKeepAlive;
-    const clean = model.trim().toLowerCase();
-    if (this.sidecarModels.has(clean) || clean.includes("bonsai")) {
-      return this.sidecarKeepAlive;
-    }
-    return this.heavyKeepAlive;
+  private resolveKeepAlive(model?: string): string | number {
+    const clean = model?.trim().toLowerCase();
+    const isSidecar = clean !== undefined && (this.sidecarModels.has(clean) || clean.includes("bonsai"));
+    const keepAlive = isSidecar ? this.sidecarKeepAlive : this.heavyKeepAlive;
+    // Unitless strings are invalid Ollama durations. Numeric values represent seconds.
+    return /^-?\d+$/.test(keepAlive) ? Number(keepAlive) : keepAlive;
   }
 
   private resolveNumCtx(model?: string): number {
