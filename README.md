@@ -217,4 +217,5 @@ Optional macOS service templates are in [infra/launchd](infra/launchd/README.md)
 
 ## License
 
-[MIT](LICENSE).
+MIT. See [LICENSE](https://github.com/mostofashakib/VidQ/blob/main/LICENSE).
+Built by [Mostofa Shakib](https://www.mostofashakib.com/).
