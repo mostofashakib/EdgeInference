@@ -160,7 +160,8 @@ Send `POST /v1/chat/completions` with JSON and valid authentication. Visiting th
 | `messages[].content` | Nonempty text or an array of text/image parts. |
 | `stream` | Optional boolean. Defaults to `false`. |
 | `temperature` | Optional number between 0 and 2. Omission delegates to the backend. |
-| `max_tokens` | Optional integer from 1 to 4096. Set it explicitly, since omission does not apply a gateway output cap. |
+| `max_tokens` | Optional integer from 1 to `MAX_OUTPUT_TOKENS` (default 8192). Set it explicitly, since omission does not apply a gateway output cap. |
+| `num_ctx` | Optional integer from 1 to `OLLAMA_MAX_NUM_CTX` (default 8192). The model's total window: prompt, reasoning and answer together. Omission uses `OLLAMA_DEFAULT_NUM_CTX`. A new size reloads the model. |
 
 Extra request fields are rejected. The default prompt limit is 32,000 characters. Nginx and the gateway default to a 12 MiB request-body limit. JSON responses contain `choices` and optional token usage. SSE responses contain `data:` JSON chunks and end with `data: [DONE]`. Use an SSE parser that preserves partial events between network chunks, or use the SDK's streaming iterator.
 

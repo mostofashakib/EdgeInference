@@ -1,5 +1,7 @@
 import type { InferenceClient } from "../../domain/interfaces/index.js";
+import { randomUUID } from "node:crypto";
 import type {
+  ChatMessage,
   InferenceRequest,
   InferenceResponse,
   InferenceEvent
@@ -27,13 +29,13 @@ export class OllamaInferenceClient implements InferenceClient {
       this.sidecarModels = new Set(["bonsai-2:4b"]);
       this.sidecarKeepAlive = "-1";
       this.heavyKeepAlive = "5m";
-      this.defaultNumCtx = 4096;
+      this.defaultNumCtx = 8192;
     } else {
       this.baseUrl = options.baseUrl || "http://127.0.0.1:11434";
       this.sidecarModels = new Set(options.sidecarModels || ["bonsai-2:4b"]);
       this.sidecarKeepAlive = options.sidecarKeepAlive ?? "-1";
       this.heavyKeepAlive = options.heavyKeepAlive ?? "5m";
-      this.defaultNumCtx = options.defaultNumCtx ?? 4096;
+      this.defaultNumCtx = options.defaultNumCtx ?? 8192;
     }
   }
 
@@ -45,28 +47,28 @@ export class OllamaInferenceClient implements InferenceClient {
     return /^-?\d+$/.test(keepAlive) ? Number(keepAlive) : keepAlive;
   }
 
-  private resolveNumCtx(model?: string): number {
-    if (!model) return this.defaultNumCtx;
+  private resolveNumCtx(model?: string, requested?: number): number {
+    const numCtx = requested ?? this.defaultNumCtx;
+    if (!model) return numCtx;
     const clean = model.trim().toLowerCase();
     if (this.sidecarModels.has(clean) || clean.includes("bonsai")) {
-      return Math.min(this.defaultNumCtx, 4096);
+      return Math.min(numCtx, 4096);
     }
-    return this.defaultNumCtx;
+    return numCtx;
   }
 
   private mapRequestPayload(request: InferenceRequest, stream: boolean) {
     const keepAlive = this.resolveKeepAlive(request.model);
-    const numCtx = this.resolveNumCtx(request.model);
+    const numCtx = this.resolveNumCtx(request.model, request.numCtx);
 
     return {
       model: request.model,
-      messages: request.messages,
+      messages: request.messages.map(toOllamaMessage),
       stream,
-      temperature: request.temperature,
-      max_tokens: request.maxTokens,
       // Strategy A: Asymmetric Keep-Alive (persist sidecar, idle timeout heavy driver)
       keep_alive: keepAlive,
-      // Strategy B & C: Kernel mmap zero-copy & bounded KV cache context sizing
+      // Strategy B & C: Kernel mmap zero-copy & bounded KV cache context sizing.
+      // Only the native endpoint honors these. The OpenAI-compatible one ignores num_ctx.
       options: {
         num_ctx: numCtx,
         use_mmap: true,
@@ -77,7 +79,7 @@ export class OllamaInferenceClient implements InferenceClient {
   }
 
   private async dispatchUpstream(payload: unknown, signal?: AbortSignal): Promise<Response> {
-    const url = `${this.baseUrl}/v1/chat/completions`;
+    const url = `${this.baseUrl}/api/chat`;
     let res: Response;
     try {
       res = await fetch(url, {
@@ -112,15 +114,40 @@ export class OllamaInferenceClient implements InferenceClient {
     const payload = this.mapRequestPayload(request, false);
     const res = await this.dispatchUpstream(payload, signal);
 
+    let reply: OllamaChatLine;
     try {
-      return (await res.json()) as InferenceResponse;
+      reply = (await res.json()) as OllamaChatLine;
     } catch (err) {
       throw new UpstreamServiceError(
         `Failed to parse upstream response JSON: ${(err as Error).message}`
       );
     }
+    if (reply.error) throw new UpstreamServiceError(`Upstream Ollama failed: ${reply.error}`);
+
+    const thinking = reply.message?.thinking;
+    const promptTokens = reply.prompt_eval_count;
+    const completionTokens = reply.eval_count;
+    return {
+      id: completionId(),
+      object: "chat.completion",
+      created: nowSeconds(),
+      model: reply.model ?? request.model ?? "",
+      choices: [{
+        index: 0,
+        message: {
+          role: "assistant",
+          content: reply.message?.content ?? "",
+          ...(thinking ? { reasoning: thinking } : {})
+        },
+        finish_reason: finishReason(reply.done_reason)
+      }],
+      usage: promptTokens !== undefined && completionTokens !== undefined
+        ? { prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: promptTokens + completionTokens }
+        : undefined
+    };
   }
 
+  /** Reads Ollama's newline-delimited JSON and yields OpenAI chat completion chunks. */
   async *stream(request: InferenceRequest, signal?: AbortSignal): AsyncIterable<InferenceEvent> {
     const payload = this.mapRequestPayload(request, true);
     const res = await this.dispatchUpstream(payload, signal);
@@ -128,6 +155,27 @@ export class OllamaInferenceClient implements InferenceClient {
     if (!res.body) {
       throw new UpstreamServiceError("Upstream Ollama returned empty response stream body");
     }
+
+    const id = completionId();
+    const created = nowSeconds();
+    const chunk = (line: OllamaChatLine, finish: InferenceEvent["choices"][number]["finish_reason"]): InferenceEvent => {
+      const content = line.message?.content;
+      const reasoning = line.message?.thinking;
+      return {
+        id,
+        object: "chat.completion.chunk",
+        created,
+        model: line.model ?? request.model ?? "",
+        choices: [{
+          index: 0,
+          delta: {
+            ...(content ? { content } : {}),
+            ...(reasoning ? { reasoning } : {})
+          },
+          finish_reason: finish
+        }]
+      };
+    };
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -143,25 +191,60 @@ export class OllamaInferenceClient implements InferenceClient {
         // Keep the last partial line in buffer
         buffer = lines.pop() ?? "";
 
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("data:")) continue;
-
-          const dataStr = trimmed.slice(5).trim();
-          if (dataStr === "[DONE]") {
+        for (const raw of lines) {
+          const trimmed = raw.trim();
+          if (!trimmed) continue;
+          let line: OllamaChatLine;
+          try {
+            line = JSON.parse(trimmed) as OllamaChatLine;
+          } catch {
+            continue;
+          }
+          if (line.error) throw new UpstreamServiceError(`Upstream Ollama failed: ${line.error}`);
+          if (line.done) {
+            yield chunk(line, finishReason(line.done_reason));
             return;
           }
-
-          try {
-            const parsed = JSON.parse(dataStr) as InferenceEvent;
-            yield parsed;
-          } catch {
-            // ignore non-json keepalive lines
-          }
+          if (line.message?.content || line.message?.thinking) yield chunk(line, null);
         }
       }
     } finally {
       reader.releaseLock();
     }
   }
+}
+
+/** One reply, or one line of a streamed reply, from Ollama's native /api/chat. */
+interface OllamaChatLine {
+  model?: string;
+  message?: { content?: string; thinking?: string };
+  done?: boolean;
+  done_reason?: string;
+  prompt_eval_count?: number;
+  eval_count?: number;
+  error?: string;
+}
+
+/** Ollama's native chat takes text as one string and images as bare base64 beside it. */
+function toOllamaMessage(message: ChatMessage): { role: ChatMessage["role"]; content: string; images?: string[] } {
+  if (typeof message.content === "string") return { role: message.role, content: message.content };
+  const text: string[] = [];
+  const images: string[] = [];
+  for (const part of message.content) {
+    if (part.type === "text") text.push(part.text);
+    else images.push(part.image_url.url.replace(/^data:[^;]+;base64,/, ""));
+  }
+  return { role: message.role, content: text.join("\n"), ...(images.length > 0 ? { images } : {}) };
+}
+
+function finishReason(doneReason: string | undefined): "stop" | "length" {
+  return doneReason === "length" ? "length" : "stop";
+}
+
+function completionId(): string {
+  return `chatcmpl-${randomUUID()}`;
+}
+
+function nowSeconds(): number {
+  return Math.floor(Date.now() / 1000);
 }

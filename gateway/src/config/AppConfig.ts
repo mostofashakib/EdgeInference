@@ -30,7 +30,10 @@ export const AppConfigSchema = z.object({
   ollamaBaseUrl: z.string().url().default("http://127.0.0.1:11434"),
   ollamaKeepAliveSidecar: z.string().default("-1"),
   ollamaKeepAliveHeavy: z.string().default("5m"),
-  ollamaDefaultNumCtx: z.coerce.number().int().positive().default(4096),
+  // The model's window when a request names none. 8192 matches what Ollama ran before the gateway set it.
+  ollamaDefaultNumCtx: z.coerce.number().int().positive().default(8192),
+  // The largest window a request may ask for with num_ctx.
+  ollamaMaxNumCtx: z.coerce.number().int().positive().default(8192),
   defaultModel: z.string().trim().min(1).default("ornith-1.5:35b"),
   allowedModels: z.array(z.string().trim().min(1)).min(1).default(["ornith-1.5:35b"]),
   hasExplicitAllowedModels: z.boolean().default(false),
@@ -44,7 +47,7 @@ export const AppConfigSchema = z.object({
   maxImageCount: z.coerce.number().int().positive().default(2),
   maxImageMegapixels: z.coerce.number().int().positive().default(20),
   maxPromptChars: z.coerce.number().int().positive().default(32000),
-  maxOutputTokens: z.coerce.number().int().positive().default(4096),
+  maxOutputTokens: z.coerce.number().int().positive().default(8192),
 
   databasePath: z.string().default("./data/gateway.db")
 }).refine(
@@ -80,7 +83,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ollamaBaseUrl: env.OLLAMA_BASE_URL,
     ollamaKeepAliveSidecar: env.OLLAMA_KEEP_ALIVE_SIDECAR ?? "-1",
     ollamaKeepAliveHeavy: env.OLLAMA_KEEP_ALIVE_HEAVY ?? "5m",
-    ollamaDefaultNumCtx: env.OLLAMA_DEFAULT_NUM_CTX ?? 4096,
+    ollamaDefaultNumCtx: env.OLLAMA_DEFAULT_NUM_CTX,
+    ollamaMaxNumCtx: env.OLLAMA_MAX_NUM_CTX,
     defaultModel: env.LLM_MODEL ?? "ornith-1.5:35b",
     allowedModels: env.ALLOWED_MODELS !== undefined ? env.ALLOWED_MODELS.split(",").map((s) => s.trim()) : env.LLM_MODEL ? [env.LLM_MODEL] : undefined,
     hasExplicitAllowedModels: env.ALLOWED_MODELS !== undefined && env.ALLOWED_MODELS.trim().length > 0,

@@ -30,7 +30,9 @@ export const ChatCompletionRequestSchema = z.object({
   messages: z.array(ChatMessageSchema).min(1).max(50),
   stream: z.boolean().optional().default(false),
   temperature: z.number().min(0).max(2).optional(),
-  max_tokens: z.number().int().positive().max(8192).optional()
+  // Both upper bounds come from the gateway config (MAX_OUTPUT_TOKENS, OLLAMA_MAX_NUM_CTX).
+  max_tokens: z.number().int().positive().optional(),
+  num_ctx: z.number().int().positive().optional()
 }).strict();
 
 export type ChatCompletionRequestBody = z.infer<typeof ChatCompletionRequestSchema>;
@@ -49,7 +51,8 @@ export const ChatCompletionUsageSchema = z.object({
 
 export const ChatCompletionMessageSchema = z.object({
   role: z.literal("assistant"),
-  content: z.string()
+  content: z.string(),
+  reasoning: z.string().optional()
 }).strict();
 
 export const ChatCompletionChoiceSchema = z.object({
@@ -78,7 +81,8 @@ export type ChatCompletionResponse = z.infer<typeof ChatCompletionResponseSchema
 
 export const ChatCompletionDeltaSchema = z.object({
   role: z.literal("assistant").optional(),
-  content: z.string().optional()
+  content: z.string().optional(),
+  reasoning: z.string().optional()
 }).strict();
 
 export const ChatCompletionChunkChoiceSchema = z.object({

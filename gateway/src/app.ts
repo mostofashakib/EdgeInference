@@ -76,7 +76,9 @@ export function createApp(deps: AppDependencies): FastifyInstance {
     {
       allowedModels: deps.config.hasExplicitAllowedModels ? deps.config.allowedModels : undefined,
       defaultModel: deps.config.defaultModel,
-      maxPromptChars: deps.config.maxPromptChars
+      maxPromptChars: deps.config.maxPromptChars,
+      maxOutputTokens: deps.config.maxOutputTokens,
+      maxNumCtx: deps.config.ollamaMaxNumCtx
     }
   );
 

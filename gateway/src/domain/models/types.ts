@@ -13,6 +13,8 @@ export interface InferenceRequest {
   stream?: boolean | undefined;
   temperature?: number | undefined;
   maxTokens?: number | undefined;
+  /** Total tokens the model may hold: prompt, reasoning and answer together. */
+  numCtx?: number | undefined;
 }
 
 export interface InferenceResponse {
@@ -25,6 +27,7 @@ export interface InferenceResponse {
     message: {
       role: "assistant";
       content: string;
+      reasoning?: string | undefined;
     };
     finish_reason: "stop" | "length" | "abort";
   }>;
@@ -40,6 +43,7 @@ export interface InferenceChunkChoice {
   delta: {
     role?: "assistant" | undefined;
     content?: string | undefined;
+    reasoning?: string | undefined;
   };
   finish_reason: "stop" | "length" | "abort" | null;
 }

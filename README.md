@@ -172,7 +172,8 @@ Send JSON with `POST /v1/chat/completions`. Set `Content-Type: application/json`
 | `messages[].content` | Text or an array of text and image parts. |
 | `stream` | Optional boolean. Defaults to `false`. |
 | `temperature` | Optional number from 0 to 2. Omission delegates to the backend. |
-| `max_tokens` | Optional integer from 1 to 4096. Set it explicitly. Omission does not apply a gateway output cap. |
+| `max_tokens` | Optional integer from 1 to `MAX_OUTPUT_TOKENS` (default 8192). Set it explicitly. Omission does not apply a gateway output cap. |
+| `num_ctx` | Optional integer from 1 to `OLLAMA_MAX_NUM_CTX` (default 8192). The model's total window: prompt, reasoning and answer together. Omission uses `OLLAMA_DEFAULT_NUM_CTX`. A new size reloads the model, so keep one size per model. |
 
 Text prompts are limited to 32,000 characters. Up to two images are accepted per request, with a default 4 MiB and 20-megapixel limit per image. Supply JPEG, PNG, or WebP images as Base64 data URLs. Remote image URLs are rejected. Image normalization strips metadata.
 

@@ -43,7 +43,8 @@ export class ChatCompletionController {
       messages: body.messages,
       stream: body.stream,
       temperature: body.temperature,
-      maxTokens: body.max_tokens
+      maxTokens: body.max_tokens,
+      numCtx: body.num_ctx
     };
 
     if (body.stream) {

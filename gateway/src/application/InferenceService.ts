@@ -23,6 +23,8 @@ export interface InferenceServiceOptions {
   defaultModel?: string | undefined;
   maxImageCount?: number | undefined;
   maxPromptChars?: number | undefined;
+  maxOutputTokens?: number | undefined;
+  maxNumCtx?: number | undefined;
 }
 
 export class InferenceService {
@@ -126,6 +128,17 @@ export class InferenceService {
     return { processedMessages, imageCount };
   }
 
+  /** Refuses a reply cap or window over the configured ceilings, before any quota is spent. */
+  private checkTokenLimits(request: InferenceRequest): void {
+    const { maxOutputTokens, maxNumCtx } = this.options;
+    if (maxOutputTokens !== undefined && request.maxTokens !== undefined && request.maxTokens > maxOutputTokens) {
+      throw new InvalidRequestError(`max_tokens must be at most ${maxOutputTokens}.`, "max_tokens");
+    }
+    if (maxNumCtx !== undefined && request.numCtx !== undefined && request.numCtx > maxNumCtx) {
+      throw new InvalidRequestError(`num_ctx must be at most ${maxNumCtx}.`, "num_ctx");
+    }
+  }
+
   private resolveModel(requestedModel?: string): string {
     const trimmed = requestedModel?.trim();
     if (trimmed && trimmed.length > 0) {
@@ -145,6 +158,7 @@ export class InferenceService {
     lease: InferenceLease;
     imageCount: number;
   }> {
+    this.checkTokenLimits(request);
     const resolvedModel = this.resolveModel(request.model);
 
     if (this.options.allowedModels && this.options.allowedModels.length > 0) {
