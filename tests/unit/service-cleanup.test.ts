@@ -88,6 +88,21 @@ describe.skipIf(process.platform === "win32")("stopping everything EdgeInference
     await expect(running).resolves.toBeUndefined();
   }, 15000);
 
+  it("resumes a supervisor suspended by job control and stops it gracefully", async () => {
+    const options = await cleanupOptions([await freePort()]);
+    const supervisorModule = path.resolve("scripts/runtime/service-supervisor.ts");
+    const supervisor = spawn(process.execPath, ["--import", "tsx", "-e",
+      `import(${JSON.stringify(supervisorModule)}).then(({ runServices }) => runServices([{ name: "idle", command: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"] }], ${JSON.stringify(options.endpoint)}))`
+    ], { detached: true, stdio: "ignore" });
+    children.push(supervisor);
+    for (let i = 0; i < 500 && !(await isListening(options.endpoint)); i++) await new Promise((r) => setTimeout(r, 10));
+    // Ctrl+Z stops the supervisor's whole process group, children included.
+    process.kill(-supervisor.pid!, "SIGSTOP");
+    const started = Date.now();
+    await expect(stopRunningServices(options)).resolves.toEqual(["the running EdgeInference supervisor"]);
+    expect(Date.now() - started).toBeLessThan(5000);
+  }, 20000);
+
   it("still frees ports when a supervisor does not confirm shutdown", async () => {
     const port = await freePort();
     const holder = await listenOn(port);

@@ -162,7 +162,19 @@ function sendToAll(pids: readonly number[], signalName: NodeJS.Signals, signal: 
   }
 }
 
+// Job control (Ctrl+Z) stops the supervisor's whole process group. A stopped supervisor
+// cannot read the stop command, and its stopped children cannot shut down gracefully.
+async function resumeSupervisorGroup(endpoint: string, signal: NonNullable<CleanupOptions["signal"]>): Promise<void> {
+  const holders = (await findSocketHolders(endpoint)).filter((pid) => pid !== process.pid);
+  if (holders.length === 0) return;
+  const { stdout } = await run("ps", ["-o", "pgid=", "-p", holders.join(",")]).catch(() => ({ stdout: "" }));
+  const groups = [...new Set(stdout.trim().split(/\s+/).map(Number))].filter((pgid) => pgid > 0);
+  sendToAll(groups.map((pgid) => -pgid), "SIGCONT", signal);
+}
+
 export async function stopRunningServices(options: CleanupOptions): Promise<string[]> {
+  const signal = options.signal ?? ((pid, signalName) => { process.kill(pid, signalName); });
+  await resumeSupervisorGroup(options.endpoint, signal);
   const stopped = (await stopSupervisor(options.endpoint)) ? ["the running EdgeInference supervisor"] : [];
   if (process.platform === "win32") return stopped;
   const targets = await findTargets(options);
@@ -173,7 +185,6 @@ export async function stopRunningServices(options: CleanupOptions): Promise<stri
     return stopped;
   }
   const descriptions = await describeProcesses(targets);
-  const signal = options.signal ?? ((pid, signalName) => { process.kill(pid, signalName); });
   sendToAll(targets, "SIGTERM", signal);
   sendToAll(targets, "SIGCONT", signal);
   await waitForExit(targets, TERMINATE_GRACE_MS);
