@@ -5,7 +5,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { AppConfigSchema, loadConfig, type AppConfig } from "../../gateway/src/config/AppConfig.js";
+import { AppConfigSchema, loadConfig, residentModels, type AppConfig } from "../../gateway/src/config/AppConfig.js";
+import { toOllamaKeepAlive } from "../../gateway/src/infrastructure/ollama/OllamaInferenceClient.js";
 import { runEnvironmentAudit } from "../verify/audit-environment.js";
 import { checkModelReadiness } from "../verify/model-readiness.js";
 import { detectHost, resolveExecutable } from "./host-runtime.js";
@@ -49,6 +50,11 @@ async function waitForHealth(url: string, signal: AbortSignal): Promise<void> {
     await delay(200, undefined, { signal });
   }
   throw new Error(`Service did not become healthy: ${url}`);
+}
+
+// Resident models load at startup so the first request never waits for them.
+export function startupModels(config: AppConfig): string[] {
+  return [...new Set([...config.allowedModels, ...residentModels(config)])];
 }
 
 export function createServiceCommands(
@@ -136,7 +142,10 @@ async function main(): Promise<void> {
   const hardware = detectHost();
   console.log(`Gateway: ${hardware.platform}/${hardware.arch}, CPU ${hardware.cpuModel} (${hardware.logicalCpus} logical cores), ${audit.totalMemoryGiB} GiB system RAM`);
   const verifyModels = async (signal?: AbortSignal) => {
-    const allocations = await checkModelReadiness(config.ollamaBaseUrl, config.allowedModels, 300_000, signal);
+    const residentKeepAlive = toOllamaKeepAlive(config.ollamaKeepAliveSidecar);
+    const resident = residentModels(config);
+    const allocations = await checkModelReadiness(config.ollamaBaseUrl, startupModels(config), 300_000, signal,
+      (model) => resident.includes(model) ? residentKeepAlive : undefined);
     for (const allocation of allocations) {
       const processor = { cpu: "CPU-only (GPU not required)", gpu: "GPU", mixed: "CPU/GPU", unknown: "backend allocation not reported" }[allocation.executionMode];
       const gpuMemory = allocation.executionMode === "unknown" ? "GPU allocation unavailable" : `${(allocation.vramBytes / 1024 ** 3).toFixed(2)} GiB GPU allocation`;

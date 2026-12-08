@@ -67,6 +67,9 @@ Set these values in your private configuration:
 | `LLM_GUEST_API_KEYS` | Optional comma-separated secrets for guest clients. |
 | `GUEST_DAILY_QUOTA` | Daily requests per guest key. Default: 10. |
 | `GUEST_RATE_LIMIT_PER_MINUTE` | Requests per minute per guest key. Default: 3. |
+| `OLLAMA_PINNED_MODELS` | Comma-separated models that stay loaded and never swap. Default: `bonsai-2:4b`. Empty pins nothing. |
+| `OLLAMA_KEEP_ALIVE_SIDECAR` | Ollama keep-alive for pinned models and `LLM_MODEL`. Default: `-1` (never unload). |
+| `OLLAMA_KEEP_ALIVE_HEAVY` | Idle time before an on-demand model gives its slot back to `LLM_MODEL`, such as `30m` or `1h30m`. Default: `5m`. |
 | `MAX_ACTIVE_INFERENCE` | Active inference slots. Default: 1. |
 | `MAX_QUEUE_CAPACITY` | Waiting inference slots. Default: 2. |
 | `DATABASE_PATH` | SQLite quota database path. Default: `./data/gateway.db`. |
@@ -97,13 +100,27 @@ Stop with Ctrl+C in the running terminal or from another terminal:
 pnpm stop
 ```
 
-On macOS and Linux, `./run.sh` and `./kill.sh` provide the same start and stop operations. Both stop this checkout's gateway and its tunnels. They also kill any process you own that listens on port 8080 or the gateway port, even if it belongs to another program, so keep other services off those ports. `./run.sh` does this before it starts. A separately managed Ollama server stays running. On Windows, `pnpm stop` only stops a running supervisor.
+On macOS and Linux, `./run.sh` and `./kill.sh` provide the same start and stop operations. Both stop this checkout's gateway and its tunnels. A run you suspended with Ctrl+Z is resumed first, so it shuts down cleanly instead of timing out. They also kill any process you own that listens on port 8080 or the gateway port, even if it belongs to another program, so keep other services off those ports. `./run.sh` does this before it starts. A separately managed Ollama server stays running. On Windows, `pnpm stop` only stops a running supervisor.
 
 The runner detects your OS and CPU architecture, checks the Node runtime and native modules, and locates executables through `PATH` and standard installation directories. For custom paths, set `NGINX_BIN`, `OLLAMA_BIN`, or `CLOUDFLARED_BIN`.
 
 The runner reuses a running Ollama backend. If a configured local loopback HTTP backend refuses the connection, it starts local Ollama. It does not replace an unavailable remote backend with a local server.
 
-Startup loads each allowed model sequentially and reports the backend's CPU, GPU, or mixed allocation when available. Model-load failures stop startup. Successful readiness does not guarantee enough memory for every later context size or concurrent workload.
+Startup loads each allowed model, each pinned model, and `LLM_MODEL` in turn, and reports the backend's CPU, GPU, or mixed allocation when available. Pinned models and `LLM_MODEL` load with the sidecar keep-alive, so they are warm before the first request. Model-load failures stop startup. Successful readiness does not guarantee enough memory for every later context size or concurrent workload.
+
+### Model memory
+
+The gateway keeps Ollama to one slot per pinned model plus one shared slot:
+
+- Pinned models (`OLLAMA_PINNED_MODELS`) stay loaded.
+- `LLM_MODEL` holds the shared slot by default.
+- A request for any other model unloads `LLM_MODEL`, waits until Ollama confirms the unload, then runs. That model holds the slot while requests keep coming.
+- After the on-demand model goes `OLLAMA_KEEP_ALIVE_HEAVY` without a request, the gateway unloads it and reloads `LLM_MODEL`. Each request restarts that wait.
+- A request for `LLM_MODEL` while another model holds the slot swaps it back right away.
+
+Set Ollama's `OLLAMA_MAX_LOADED_MODELS` to the number of pinned models plus one. With one pinned model, that is `2`. The first request for an on-demand model waits for the swap, about 10 seconds for a 20 GiB model on an M1 Max.
+
+Ollama.app on macOS ignores `.env`. Set its limit with `launchctl setenv OLLAMA_MAX_LOADED_MODELS 2`, then restart Ollama.app. `launchctl setenv` does not survive a reboot.
 
 For remote inference, set `OLLAMA_BASE_URL` to a protected backend address. Model memory requirements apply to that host. Restrict direct access to Ollama.
 

@@ -7,18 +7,26 @@ import type {
   InferenceEvent
 } from "../../domain/models/types.js";
 import { UpstreamServiceError } from "../../domain/errors/index.js";
+import { normalizeModelName } from "../../domain/utils/modelName.js";
 
 export interface OllamaInferenceClientOptions {
   readonly baseUrl?: string | undefined;
   readonly sidecarModels?: string[] | undefined;
+  readonly warmModels?: string[] | undefined;
   readonly sidecarKeepAlive?: string | undefined;
   readonly heavyKeepAlive?: string | undefined;
   readonly defaultNumCtx?: number | undefined;
 }
 
+// Unitless strings are invalid Ollama durations. Numeric values represent seconds.
+export function toOllamaKeepAlive(keepAlive: string): string | number {
+  return /^-?\d+$/.test(keepAlive) ? Number(keepAlive) : keepAlive;
+}
+
 export class OllamaInferenceClient implements InferenceClient {
   private readonly baseUrl: string;
   private readonly sidecarModels: Set<string>;
+  private readonly warmModels: Set<string>;
   private readonly sidecarKeepAlive: string;
   private readonly heavyKeepAlive: string;
   private readonly defaultNumCtx: number;
@@ -27,6 +35,7 @@ export class OllamaInferenceClient implements InferenceClient {
     const opts = typeof options === "string" ? { baseUrl: options } : options;
     this.baseUrl = opts.baseUrl || "http://127.0.0.1:11434";
     this.sidecarModels = new Set(opts.sidecarModels || ["bonsai-2:4b"]);
+    this.warmModels = new Set((opts.warmModels ?? ["bonsai-2:4b"]).map(normalizeModelName));
     this.sidecarKeepAlive = opts.sidecarKeepAlive ?? "-1";
     this.heavyKeepAlive = opts.heavyKeepAlive ?? "5m";
     this.defaultNumCtx = opts.defaultNumCtx ?? 8192;
@@ -39,9 +48,8 @@ export class OllamaInferenceClient implements InferenceClient {
   }
 
   private resolveKeepAlive(model?: string): string | number {
-    const keepAlive = this.isSidecarModel(model) ? this.sidecarKeepAlive : this.heavyKeepAlive;
-    // Unitless strings are invalid Ollama durations. Numeric values represent seconds.
-    return /^-?\d+$/.test(keepAlive) ? Number(keepAlive) : keepAlive;
+    const warm = Boolean(model && this.warmModels.has(normalizeModelName(model)));
+    return toOllamaKeepAlive(warm ? this.sidecarKeepAlive : this.heavyKeepAlive);
   }
 
   private resolveNumCtx(model?: string, requested?: number): number {
@@ -57,7 +65,7 @@ export class OllamaInferenceClient implements InferenceClient {
       model: request.model,
       messages: request.messages.map(toOllamaMessage),
       stream,
-      // Strategy A: Asymmetric Keep-Alive (persist sidecar, idle timeout heavy driver)
+      // Strategy A: Asymmetric Keep-Alive (persist warm models, unload the rest on their own timeout)
       keep_alive: keepAlive,
       // Strategy B & C: Kernel mmap zero-copy & bounded KV cache context sizing.
       // Only the native endpoint honors these. The OpenAI-compatible one ignores num_ctx.

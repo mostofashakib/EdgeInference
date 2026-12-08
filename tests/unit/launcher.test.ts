@@ -1,7 +1,7 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadConfig } from "../../gateway/src/config/AppConfig.js";
-import { createServiceCommands, renderNginxConfig } from "../../scripts/runtime/launcher.js";
+import { loadConfig, residentModels } from "../../gateway/src/config/AppConfig.js";
+import { createServiceCommands, renderNginxConfig, startupModels } from "../../scripts/runtime/launcher.js";
 
 const tools = { nginx: "nginx", cloudflared: "cloudflared" };
 const config = loadConfig({ LLM_API_SECRET: "secret", PORT: "9000" });
@@ -57,4 +57,23 @@ it("keeps tunnel tokens out of cloudflared's inherited environment", () => {
   expect(tunnel?.env).toEqual({ PATH: "/bin" });
   expect(tunnel?.args).toEqual(["tunnel", "run", "--token", "other-token"]);
   expect(env.CF_TUNNEL_TOKEN).toBe("configured-token");
+});
+
+it("preloads the pinned models and the default model at startup", () => {
+  const config = loadConfig({ LLM_API_SECRET: "secret", LLM_MODEL: "qwen4:latest", OLLAMA_PINNED_MODELS: "bonsai-2:4b" });
+  expect(config.ollamaPinnedModels).toEqual(["bonsai-2:4b"]);
+  expect(residentModels(config)).toEqual(["bonsai-2:4b", "qwen4:latest"]);
+  expect(startupModels(config)).toEqual(["qwen4:latest", "bonsai-2:4b"]);
+});
+
+it("pins only bonsai when no pinned models are configured", () => {
+  expect(loadConfig({ LLM_API_SECRET: "secret" }).ollamaPinnedModels).toEqual(["bonsai-2:4b"]);
+});
+
+it("pins nothing when the pinned list is empty", () => {
+  expect(loadConfig({ LLM_API_SECRET: "secret", OLLAMA_PINNED_MODELS: "" }).ollamaPinnedModels).toEqual([]);
+});
+
+it("fails at startup and names the variable when the heavy keep-alive is unreadable", () => {
+  expect(() => loadConfig({ LLM_API_SECRET: "secret", OLLAMA_KEEP_ALIVE_HEAVY: "thirty minutes" })).toThrow(/OLLAMA_KEEP_ALIVE_HEAVY/);
 });

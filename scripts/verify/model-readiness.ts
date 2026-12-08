@@ -21,7 +21,8 @@ export async function checkModelReadiness(
   baseUrl: string,
   models: readonly string[],
   timeoutMs = 300_000,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  keepAliveFor: (model: string) => string | number | undefined = () => undefined
 ): Promise<ModelAllocation[]> {
   const endpoint = baseUrl.replace(/\/$/, "");
   const allocations: ModelAllocation[] = [];
@@ -31,7 +32,7 @@ export async function checkModelReadiness(
       const response = await fetch(`${endpoint}/api/generate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, stream: false }),
+        body: JSON.stringify({ model, stream: false, keep_alive: keepAliveFor(model) }),
         signal: requestSignal
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);

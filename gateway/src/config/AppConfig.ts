@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { keepAliveToMs } from "../domain/utils/keepAlive.js";
 
 export const AppConfigSchema = z.object({
   nodeEnv: z.enum(["development", "production", "test"]).default("development"),
@@ -29,7 +30,12 @@ export const AppConfigSchema = z.object({
 
   ollamaBaseUrl: z.string().url().default("http://127.0.0.1:11434"),
   ollamaKeepAliveSidecar: z.string().default("-1"),
-  ollamaKeepAliveHeavy: z.string().default("5m"),
+  // Idle time before an on-demand model gives its slot back to the default model.
+  ollamaKeepAliveHeavy: z.string().default("5m").refine((value) => {
+    try { keepAliveToMs(value); return true; } catch { return false; }
+  }, "OLLAMA_KEEP_ALIVE_HEAVY must be an Ollama duration such as 30m, 1h30m or 3600"),
+  // Models that stay loaded beside the default model and never give up their memory.
+  ollamaPinnedModels: z.array(z.string().trim().min(1)).default(["bonsai-2:4b"]),
   // The model's window when a request names none. 8192 matches what Ollama ran before the gateway set it.
   ollamaDefaultNumCtx: z.coerce.number().int().positive().default(8192),
   // The largest window a request may ask for with num_ctx.
@@ -83,6 +89,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ollamaBaseUrl: env.OLLAMA_BASE_URL,
     ollamaKeepAliveSidecar: env.OLLAMA_KEEP_ALIVE_SIDECAR ?? "-1",
     ollamaKeepAliveHeavy: env.OLLAMA_KEEP_ALIVE_HEAVY ?? "5m",
+    ollamaPinnedModels: env.OLLAMA_PINNED_MODELS?.split(",").map((s) => s.trim()).filter(Boolean),
     ollamaDefaultNumCtx: env.OLLAMA_DEFAULT_NUM_CTX,
     ollamaMaxNumCtx: env.OLLAMA_MAX_NUM_CTX,
     defaultModel: env.LLM_MODEL ?? "ornith-1.5:35b",
@@ -103,3 +110,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   return AppConfigSchema.parse(raw);
 }
 
+/** Models kept loaded with the sidecar keep-alive: the pinned models and the default model. */
+export function residentModels(config: AppConfig): string[] {
+  return [...new Set([...config.ollamaPinnedModels, config.defaultModel])];
+}

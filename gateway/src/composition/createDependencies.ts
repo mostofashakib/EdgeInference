@@ -1,10 +1,12 @@
-import type { AppConfig } from "../config/AppConfig.js";
+import { residentModels, type AppConfig } from "../config/AppConfig.js";
 import { BearerTokenAuthenticator, type ConfiguredKey } from "../infrastructure/auth/BearerTokenAuthenticator.js";
 import { CloudflareAccessValidator } from "../infrastructure/auth/CloudflareAccessValidator.js";
 import { SystemClock } from "../infrastructure/observability/SystemClock.js";
 import { StructuredMetricsRecorder } from "../infrastructure/observability/StructuredMetricsRecorder.js";
 import { SharpImageProcessor } from "../infrastructure/images/SharpImageProcessor.js";
-import { OllamaInferenceClient } from "../infrastructure/ollama/OllamaInferenceClient.js";
+import { OllamaInferenceClient, toOllamaKeepAlive } from "../infrastructure/ollama/OllamaInferenceClient.js";
+import { ModelSwapInferenceClient, OllamaModelLoader } from "../infrastructure/ollama/ModelSwapInferenceClient.js";
+import { keepAliveToMs } from "../domain/utils/keepAlive.js";
 import { SqliteQuotaRepository } from "../infrastructure/persistence/SqliteQuotaRepository.js";
 import { SemaphoreAdmissionController } from "../infrastructure/concurrency/SemaphoreAdmissionController.js";
 import type {
@@ -73,12 +75,21 @@ export function createDependencies(
     maxMegapixels: config.maxImageMegapixels,
     allowedFormats: ["jpeg", "png", "webp"]
   });
-  const inferenceClient = overrides.inferenceClient ?? new OllamaInferenceClient({
-    baseUrl: config.ollamaBaseUrl,
-    sidecarKeepAlive: config.ollamaKeepAliveSidecar,
-    heavyKeepAlive: config.ollamaKeepAliveHeavy,
-    defaultNumCtx: config.ollamaDefaultNumCtx
-  });
+  const inferenceClient = overrides.inferenceClient ?? new ModelSwapInferenceClient(
+    new OllamaInferenceClient({
+      baseUrl: config.ollamaBaseUrl,
+      sidecarKeepAlive: config.ollamaKeepAliveSidecar,
+      heavyKeepAlive: config.ollamaKeepAliveHeavy,
+      warmModels: residentModels(config),
+      defaultNumCtx: config.ollamaDefaultNumCtx
+    }),
+    new OllamaModelLoader(config.ollamaBaseUrl, toOllamaKeepAlive(config.ollamaKeepAliveSidecar)),
+    {
+      pinnedModels: config.ollamaPinnedModels,
+      defaultModel: config.defaultModel,
+      idleMs: keepAliveToMs(config.ollamaKeepAliveHeavy)
+    }
+  );
   const quotaRepository = overrides.quotaRepository ?? new SqliteQuotaRepository(config.databasePath);
   const admissionController = overrides.admissionController ?? new SemaphoreAdmissionController({
     maxActive: config.maxActiveInference,

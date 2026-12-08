@@ -131,6 +131,42 @@ describe("OllamaInferenceClient", () => {
     });
   });
 
+  it("keeps configured warm models loaded without capping their context", async () => {
+    const client = new OllamaInferenceClient({
+      baseUrl: `http://127.0.0.1:${serverPort}`,
+      warmModels: ["bonsai-2:4b", "qwen4:latest"],
+      sidecarKeepAlive: "-1",
+      heavyKeepAlive: "0",
+      defaultNumCtx: 8192
+    });
+
+    await client.generate({ model: "qwen4:latest", messages: [{ role: "user", content: "Hello" }] });
+    expect(lastRequestBody).toMatchObject({ keep_alive: -1, options: { num_ctx: 8192 } });
+
+    await client.generate({ model: "gemma4:26b", messages: [{ role: "user", content: "Hello" }] });
+    expect(lastRequestBody).toMatchObject({ keep_alive: 0 });
+  });
+
+  it("treats an untagged model name as its latest tag when choosing keep-alive", async () => {
+    const client = new OllamaInferenceClient({
+      baseUrl: `http://127.0.0.1:${serverPort}`,
+      warmModels: ["qwen4:latest"],
+      heavyKeepAlive: "30m"
+    });
+    await client.generate({ model: "qwen4", messages: [{ role: "user", content: "Hello" }] });
+    expect(lastRequestBody).toMatchObject({ keep_alive: -1 });
+  });
+
+  it("unloads a bonsai model on demand when it is not in the warm list", async () => {
+    const client = new OllamaInferenceClient({
+      baseUrl: `http://127.0.0.1:${serverPort}`,
+      warmModels: ["qwen4:latest"],
+      heavyKeepAlive: "0"
+    });
+    await client.generate({ model: "bonsai-2:4b", messages: [{ role: "user", content: "Hello" }] });
+    expect(lastRequestBody).toMatchObject({ keep_alive: 0, options: { num_ctx: 4096 } });
+  });
+
   it("sends numeric keep-alive seconds for streaming sidecar requests", async () => {
     const client = new OllamaInferenceClient(`http://127.0.0.1:${serverPort}`);
     for await (const event of client.stream({

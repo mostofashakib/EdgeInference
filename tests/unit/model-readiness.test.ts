@@ -25,6 +25,20 @@ describe("model requirements on the Ollama host", () => {
     ]);
   });
 
+  it("loads each model with the keep-alive the gateway assigns it", async () => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/api/generate")) bodies.push(JSON.parse(String(init?.body)));
+      return url.endsWith("/api/ps") ? Response.json({ models: [{ name: "warm:latest", size: 1 }, { name: "cold:latest", size: 2 }] }) : Response.json({ done: true });
+    });
+    await checkModelReadiness("http://remote", ["warm:latest", "cold:latest"], 300_000, undefined,
+      (model) => model === "warm:latest" ? -1 : undefined);
+    expect(bodies).toEqual([
+      { model: "warm:latest", stream: false, keep_alive: -1 },
+      { model: "cold:latest", stream: false }
+    ]);
+  });
+
   it.each([
     [404, "model not found"],
     [500, "model requires more system memory"],
